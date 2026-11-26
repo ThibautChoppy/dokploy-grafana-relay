@@ -1,0 +1,66 @@
+# dokploy-grafana-relay: container metrics for a Dokploy host, read-only.
+#
+# Two containers:
+#   socket-proxy  reads the Docker socket (mounted read-only) and lets through only the three GET requests the relay
+#                 needs. It has no network but a private one, and answers only the relay.
+#   relay         turns those answers into cAdvisor-style metrics on :9338/metrics. No socket, no privileges.
+#
+# In Dokploy: Create Service › Compose › Git provider pointing at this repository, compose path ./compose.yaml.
+# Environment (Dokploy › Environment):
+#   DOCKER_GID              required: the docker group id on the host (`getent group docker | cut -d: -f3`)
+#   RELAY_METRICS_NETWORK   optional: network your Prometheus/VictoriaMetrics/Grafana reach, default dokploy-network
+#
+# Then scrape http://relay:9338/metrics from that network (see examples/).
+
+services:
+  socket-proxy:
+    image: wollomatic/socket-proxy:1.13.2@sha256:ff95d6ff6c27853005ef85eb8f4ab5923dc3d2f1e055f98fb6aeeaceec3fe848
+    command:
+      - -loglevel=WARN
+      - -listenip=0.0.0.0
+      - -allowfrom=relay
+      - -allowhealthcheck
+      - -shutdowngracetime=5
+      - -allowGET=(/v[0-9.]+)?/(info|containers/json|containers/[a-zA-Z0-9_.-]+/stats)
+    user: "65534:${DOCKER_GID:?set DOCKER_GID to the docker group id of the host (getent group docker | cut -d: -f3)}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - proxy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  relay:
+    build: .
+    image: dokploy-grafana-relay:local
+    environment:
+      RELAY_DOCKER_HOST: tcp://socket-proxy:2375
+    depends_on:
+      socket-proxy:
+        condition: service_healthy
+    networks:
+      - proxy
+      - metrics
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 32
+    restart: unless-stopped
+
+networks:
+  proxy:
+    internal: true
+  metrics:
+    name: ${RELAY_METRICS_NETWORK:-dokploy-network}
+    external: true

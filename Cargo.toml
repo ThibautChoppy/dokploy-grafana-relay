@@ -1,0 +1,22 @@
+[package]
+name = "dokploy-grafana-relay"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Read-only container metrics for Dokploy hosts, in cAdvisor format, for Prometheus or VictoriaMetrics and Grafana."
+license = "MIT"
+repository = "https://github.com/ThibautChoppy/dokploy-grafana-relay"
+readme = "README.md"
+keywords = ["dokploy", "docker", "prometheus", "grafana", "cadvisor"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "macros", "sync", "signal"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

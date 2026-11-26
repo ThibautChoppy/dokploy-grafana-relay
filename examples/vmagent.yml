@@ -1,0 +1,6 @@
+# VictoriaMetrics (single-node -promscrape.config, or vmagent) scrape job for dokploy-grafana-relay.
+scrape_configs:
+  - job_name: dokploy-grafana-relay
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["relay:9338"]

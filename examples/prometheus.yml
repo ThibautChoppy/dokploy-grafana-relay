@@ -1,0 +1,11 @@
+# Prometheus scrape job for dokploy-grafana-relay. Prometheus must share a network with the relay
+# (RELAY_METRICS_NETWORK, dokploy-network by default).
+scrape_configs:
+  - job_name: dokploy-grafana-relay
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    static_configs:
+      - targets: ["relay:9338"]
+    # With RELAY_TOKEN_FILE set on the relay:
+    # authorization:
+    #   credentials_file: /etc/prometheus/relay-token

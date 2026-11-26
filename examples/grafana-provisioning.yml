@@ -1,0 +1,11 @@
+# Optional: let Grafana load the dashboard from a mounted folder.
+# Mount grafana/dashboard.json into /var/lib/grafana/dashboards/ and this file into
+# /etc/grafana/provisioning/dashboards/dokploy-grafana-relay.yml
+apiVersion: 1
+providers:
+  - name: dokploy-grafana-relay
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
