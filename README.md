@@ -91,7 +91,7 @@ check is the binary itself: `dokploy-grafana-relay healthcheck`.
 | `swarm_service_tasks_desired`, `swarm_service_tasks_running` | gauge | Replicas wanted and running, per `swarm_service`, `swarm_stack`, `mode` |
 | `swarm_service_update_state` | gauge | 1 for the state of a service's last update (`updating`, `paused`, `completed`, `rollback_*`) |
 | `swarm_tasks` | gauge | Tasks (current and kept history) per `swarm_service`, `node`, `state`, `desired_state` |
-| `swarm_task_error_timestamp_seconds` | gauge | Unix time of the latest status of the 20 newest tasks that failed, were rejected or lost, or carry an error; the message is in the `error` label (one line, 200 characters at most), with `slot`, `task` and `exit_code` |
+| `swarm_task_error_timestamp_seconds` | gauge | Unix time of the latest status of the 20 newest tasks that failed, were rejected or lost, or carry an error; the message is in the `error` label (one line, 200 characters at most: a longer message keeps its start and its end, where the engine states the cause), with `slot`, `task` and `exit_code` |
 
 `swarm_tasks{state="running",desired_state="running"}` below `swarm_service_tasks_desired` means a replica is missing;
 `swarm_task_error_timestamp_seconds` says why (for example "no suitable node", "No such image", "non-zero exit (1)").

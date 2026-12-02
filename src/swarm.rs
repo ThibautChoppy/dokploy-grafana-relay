@@ -16,6 +16,8 @@ use crate::metrics::Page;
 const MAX_ERRORS: usize = 20;
 /// Longest error message kept in a label, in characters.
 const MAX_ERROR_CHARS: usize = 200;
+/// Characters kept from the start of a long message; the rest of the budget is the end of it.
+const HEAD_CHARS: usize = 70;
 /// Characters of a task identifier kept in a label (the length `docker service ps` shows).
 const TASK_ID_CHARS: usize = 12;
 
@@ -201,20 +203,24 @@ fn add_tasks(page: &mut Page, tasks: &Value, names: &BTreeMap<String, String>, h
     }
 }
 
-/// A message on one line, without control characters, cut to [`MAX_ERROR_CHARS`] characters.
+/// A message on one line, without control characters, cut to [`MAX_ERROR_CHARS`] characters. The engine puts the cause
+/// last ("failed to extract layer (…) to overlayfs as …: no space left on device"), so a long message keeps its
+/// beginning (what was attempted) and its end (why it failed), joined by `…`.
 fn clean(message: &str) -> String {
-    let flat: String = message
+    let flat: Vec<char> = message
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    if flat.chars().count() <= MAX_ERROR_CHARS {
-        return flat;
+    if flat.len() <= MAX_ERROR_CHARS {
+        return flat.into_iter().collect();
     }
-    let mut cut: String = flat.chars().take(MAX_ERROR_CHARS - 1).collect();
+    let tail = MAX_ERROR_CHARS - HEAD_CHARS - 1;
+    let mut cut: String = flat[..HEAD_CHARS].iter().collect();
     cut.push('…');
+    cut.extend(&flat[flat.len() - tail..]);
     cut
 }
 
@@ -420,8 +426,20 @@ mod tests {
         let long = "é".repeat(500);
         let cut = clean(&long);
         assert_eq!(cut.chars().count(), MAX_ERROR_CHARS);
-        assert!(cut.ends_with('…'));
+        assert_eq!(cut.chars().nth(HEAD_CHARS), Some('…'));
         assert_eq!(clean(&"a".repeat(MAX_ERROR_CHARS)).chars().count(), MAX_ERROR_CHARS);
+    }
+
+    #[test]
+    fn long_messages_keep_their_cause() {
+        let message = format!(
+            "failed to extract layer {} to overlayfs: write /var/lib/x: no space left on device",
+            "a".repeat(400)
+        );
+        let cut = clean(&message);
+        assert_eq!(cut.chars().count(), MAX_ERROR_CHARS);
+        assert!(cut.starts_with("failed to extract layer a"), "{cut}");
+        assert!(cut.ends_with("write /var/lib/x: no space left on device"), "{cut}");
     }
 
     #[test]
