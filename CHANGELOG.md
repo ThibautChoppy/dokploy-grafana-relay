@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+- A task error message longer than 200 characters keeps its first 70 and its last 129 characters instead of its first
+  199: the engine states the cause last (`… to overlayfs as …: no space left on device`), which the cut used to hide.
+
 ## 0.2.0 (unreleased)
 
 - Swarm view, opt-in with `RELAY_SWARM=1` on a manager node: `swarm_node_up`, `swarm_service_tasks_desired`,
