@@ -10,6 +10,8 @@
 //! - `RELAY_TOKEN_FILE`: optional file holding a bearer token; when set, `/metrics` requires
 //!   `Authorization: Bearer <token>`.
 //! - `RELAY_CONCURRENCY` (default 4), `RELAY_DEADLINE_SECONDS` (default 10), `RELAY_CACHE_SECONDS` (default 5).
+//! - `RELAY_SWARM`: `1` also reads the swarm's nodes, services and tasks (`/nodes`, `/services`, `/tasks`) when the
+//!   engine is a manager; the socket proxy must then allow those three requests. Default: off.
 //!
 //! `dokploy-grafana-relay healthcheck` probes `/healthz` on the local listener, for images without a shell.
 
@@ -17,6 +19,7 @@ mod collect;
 mod docker;
 mod metrics;
 mod server;
+mod swarm;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -37,6 +40,14 @@ fn env_number(name: &str, default: u64) -> Result<u64, String> {
         Some(v) => v
             .parse()
             .map_err(|_| format!("{name}: expected a whole number, got {v:?}")),
+    }
+}
+
+fn flag(name: &str) -> Result<bool, String> {
+    match env(name).as_deref() {
+        None | Some("0" | "false" | "no" | "off") => Ok(false),
+        Some("1" | "true" | "yes" | "on") => Ok(true),
+        Some(other) => Err(format!("{name}: expected 1 or 0, got {other:?}")),
     }
 }
 
@@ -64,7 +75,8 @@ fn configure() -> Result<(server::Server, String), String> {
         env_number("RELAY_CONCURRENCY", 4)? as usize,
         deadline,
         Duration::from_secs(env_number("RELAY_CACHE_SECONDS", 5)?),
-    );
+    )
+    .with_swarm(flag("RELAY_SWARM")?);
     let listen = env("RELAY_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.into());
     Ok((
         server::Server::new(collector, token()?),

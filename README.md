@@ -12,6 +12,9 @@ for Prometheus or VictoriaMetrics and Grafana, **without giving anything write a
   `container_network_receive_bytes_total`… with cAdvisor's units, so existing dashboards and alerts keep working.
 - **Labelled for Dokploy.** Every series carries `compose_project` and `compose_service` (a Dokploy Compose
   service's app name), or `swarm_service` and `swarm_stack` (a Dokploy Application), plus `name`, `image` and `id`.
+- **Swarm tasks, opt-in.** On a manager node, `RELAY_SWARM=1` adds the swarm's nodes, services and tasks, with the
+  engine's own error message for a task that fails or cannot be placed. A manager reports for every node, so a failure
+  on a worker is visible from one relay. Service and task definitions (environment variables included) are never read.
 - **Small.** One static binary of about 0.5 MB on an empty image, about 1 MB of memory. Runs on a Raspberry Pi.
 
 ## Why not cAdvisor?
@@ -43,7 +46,11 @@ No port is published on the host. The relay is reachable only from the metrics n
 Elsewhere than Dokploy, the same `compose.yaml` works with plain Docker Compose: create the network first
 (`docker network create dokploy-network`) or point `RELAY_METRICS_NETWORK` at an existing one.
 
-On a multi-node Swarm, run one relay per node: each one sees only its own node's containers.
+On a multi-node Swarm, run one relay per node: each one sees only its own node's containers. The swarm series
+(below) are the exception: a manager reports on every node, so enable them on the manager only.
+
+To enable them, set two variables in the Compose environment: `RELAY_SWARM=1` for the relay, and
+`RELAY_SWARM_ROUTES=|nodes|services|tasks` so that the socket proxy lets those three `GET` requests through.
 
 ## Configuration
 
@@ -56,6 +63,7 @@ The relay reads its environment:
 | `RELAY_TOKEN_FILE` | unset | File holding a bearer token (16 characters or more); `/metrics` then requires `Authorization: Bearer <token>` |
 | `RELAY_CONCURRENCY` | `4` | Container statistics read at the same time |
 | `RELAY_DEADLINE_SECONDS` | `10` | A page is answered within this delay, with what was read by then; keep it under the scrape timeout |
+| `RELAY_SWARM` | off | `1` also reads `/nodes`, `/services` and `/tasks` when the engine is a manager; the socket proxy must allow them |
 | `RELAY_CACHE_SECONDS` | `5` | A page is served again for this long, so several scrapers do not double the load |
 
 Routes: `GET /metrics`, `GET /healthz` (always 200 while the process runs). The image has no shell, so its health
@@ -78,6 +86,15 @@ check is the binary itself: `dokploy-grafana-relay healthcheck`.
 | `relay_engine_up` | gauge | 1 when Docker answered at this scrape |
 | `relay_containers_unread` | gauge | Running containers not read in time; expected 0 |
 | `relay_collect_duration_seconds`, `relay_build_info` | gauge | The relay itself |
+| `relay_swarm_up` | gauge | 1 when the swarm was read at this scrape, 0 when it could not be; written on a manager with `RELAY_SWARM=1` only |
+| `swarm_node_up` | gauge | 1 when the node is `ready`; labels `node`, `role`, `availability`, `state` |
+| `swarm_service_tasks_desired`, `swarm_service_tasks_running` | gauge | Replicas wanted and running, per `swarm_service`, `swarm_stack`, `mode` |
+| `swarm_service_update_state` | gauge | 1 for the state of a service's last update (`updating`, `paused`, `completed`, `rollback_*`) |
+| `swarm_tasks` | gauge | Tasks (current and kept history) per `swarm_service`, `node`, `state`, `desired_state` |
+| `swarm_task_error_timestamp_seconds` | gauge | Unix time of the latest status of the 20 newest tasks that failed, were rejected or lost, or carry an error; the message is in the `error` label (one line, 200 characters at most), with `slot`, `task` and `exit_code` |
+
+`swarm_tasks{state="running",desired_state="running"}` below `swarm_service_tasks_desired` means a replica is missing;
+`swarm_task_error_timestamp_seconds` says why (for example "no suitable node", "No such image", "non-zero exit (1)").
 
 Both cgroup v1 and v2 hosts are supported.
 
@@ -87,6 +104,9 @@ Both cgroup v1 and v2 hosts are supported.
 - Its allowlist is the single `-allowGET` line of [`compose.yaml`](compose.yaml). Container statistics and the
   container list reveal container names, images and labels to whoever can read `/metrics`: keep the metrics network
   private, or set `RELAY_TOKEN_FILE`.
+- Allowing `/nodes`, `/services` and `/tasks` lets the relay read service and task definitions, which hold environment
+  variables. The relay reads names, states, counts, timestamps and error messages only (a test checks that an
+  environment variable never reaches a page), but it is one more reason to keep it unprivileged and without a route out.
 - The socket proxy is [wollomatic/socket-proxy](https://github.com/wollomatic/socket-proxy), pinned by digest.
 
 ## Build
