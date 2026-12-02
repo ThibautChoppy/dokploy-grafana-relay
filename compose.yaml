@@ -1,14 +1,16 @@
 # dokploy-grafana-relay: container metrics for a Dokploy host, read-only.
 #
 # Two containers:
-#   socket-proxy  reads the Docker socket (mounted read-only) and lets through only the three GET requests the relay
-#                 needs. It has no network but a private one, and answers only the relay.
+#   socket-proxy  reads the Docker socket (mounted read-only) and lets through only the GET requests the relay
+#                 needs (three, or six with the swarm view). It has no network but a private one, and answers only the relay.
 #   relay         turns those answers into cAdvisor-style metrics on :9338/metrics. No socket, no privileges.
 #
 # In Dokploy: Create Service › Compose › Git provider pointing at this repository, compose path ./compose.yaml.
 # Environment (Dokploy › Environment):
 #   DOCKER_GID              required: the docker group id on the host (`getent group docker | cut -d: -f3`)
 #   RELAY_METRICS_NETWORK   optional: network your Prometheus/VictoriaMetrics/Grafana reach, default dokploy-network
+#   RELAY_SWARM             optional, on a Swarm manager: 1 also reports nodes, services and tasks (default off)
+#   RELAY_SWARM_ROUTES      with RELAY_SWARM=1: |nodes|services|tasks, so that the proxy lets those requests through
 #
 # Then scrape http://relay:9338/metrics from that network (see examples/).
 
@@ -21,7 +23,7 @@ services:
       - -allowfrom=relay
       - -allowhealthcheck
       - -shutdowngracetime=5
-      - -allowGET=(/v[0-9.]+)?/(info|containers/json|containers/[a-zA-Z0-9_.-]+/stats)
+      - -allowGET=(/v[0-9.]+)?/(info|containers/json|containers/[a-zA-Z0-9_.-]+/stats${RELAY_SWARM_ROUTES:-})
     user: "65534:${DOCKER_GID:?set DOCKER_GID to the docker group id of the host (getent group docker | cut -d: -f3)}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -45,6 +47,7 @@ services:
     image: dokploy-grafana-relay:local
     environment:
       RELAY_DOCKER_HOST: tcp://socket-proxy:2375
+      RELAY_SWARM: ${RELAY_SWARM:-0}
     depends_on:
       socket-proxy:
         condition: service_healthy

@@ -33,6 +33,41 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "gauge",
         "Time spent reading the Docker engine for this page.",
     ),
+    (
+        "relay_swarm_up",
+        "gauge",
+        "1 when the swarm nodes, services and tasks were read for this scrape, 0 when they could not be; written only on a manager node with swarm reads enabled.",
+    ),
+    (
+        "swarm_node_up",
+        "gauge",
+        "1 when the node's status is ready, 0 otherwise; the labels hold its role, availability and state.",
+    ),
+    (
+        "swarm_service_tasks_desired",
+        "gauge",
+        "Tasks the service should be running.",
+    ),
+    (
+        "swarm_service_tasks_running",
+        "gauge",
+        "Tasks of the service currently in the running state.",
+    ),
+    (
+        "swarm_service_update_state",
+        "gauge",
+        "1 for the state of the service's last update (updating, paused, completed, rollback_started, ...); absent before any update.",
+    ),
+    (
+        "swarm_tasks",
+        "gauge",
+        "Tasks (current and kept history) per service, node, state and desired state.",
+    ),
+    (
+        "swarm_task_error_timestamp_seconds",
+        "gauge",
+        "Unix time of the latest status of a task that failed, was rejected or lost, or carries an error; newest 20, the message is in the error label.",
+    ),
     ("machine_cpu_cores", "gauge", "Logical CPUs seen by the Docker engine."),
     (
         "machine_memory_bytes",
