@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.1 (unreleased)
+
+- Grafana's data source check (« Save & test ») passes: the instant query `vector(1)+vector(1)` it sends now gets one
+  sample worth 2, at the asked `time`, instead of an empty vector that Grafana reported as a failed check. Other metric
+  queries still get an empty result.
+
+## 0.3.0
 
 - Service logs on demand, opt-in with `RELAY_LOGS=<names>` on a manager: the read side of Loki's HTTP API under
   `/loki/api/v1/` (`labels`, `label/{name}/values`, `series`, `index/stats`, `query_range`, `query`), so a Grafana

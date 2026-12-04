@@ -70,6 +70,18 @@ async fn answer_at(logs: &Logs, path: &str, query: &str, now: i64) -> Answer {
         "labels" => Answer::data(json!(logql::LABELS)),
         "query_range" | "query" => match param("query").map(logql::parse) {
             Some(Ok(Query::Logs(selector))) => read(logs, &selector, &param_set(&params), now).await,
+            // Grafana's « Save & test »: one sample, 2, at the asked time (a vector for `query`, a matrix otherwise).
+            Some(Ok(Query::HealthCheck)) => {
+                let at = param("time")
+                    .and_then(|t| t.parse::<f64>().ok())
+                    .unwrap_or(now as f64 / 1e9);
+                let (kind, sample) = if route == "query" {
+                    ("vector", json!({ "metric": {}, "value": [at, "2"] }))
+                } else {
+                    ("matrix", json!({ "metric": {}, "values": [[at, "2"]] }))
+                };
+                Answer::json(json!({ "status": "success", "data": { "resultType": kind, "result": [sample] } }))
+            }
             Some(Ok(Query::Metric)) => Answer::json(json!({
                 "status": "success",
                 "data": { "resultType": if route == "query" { "vector" } else { "matrix" }, "result": [] },
