@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Service logs on demand, opt-in with `RELAY_LOGS=<names>` on a manager: the read side of Loki's HTTP API under
+  `/loki/api/v1/` (`labels`, `label/{name}/values`, `series`, `index/stats`, `query_range`, `query`), so a Grafana
+  `loki` data source shows the logs of the named Swarm services, every node included. Labels `service` and `stream`;
+  selectors with `=`, `!=`, `=~` (alternatives of exact names) and `!~`; line filters `|=` and `!=`. Nothing is stored;
+  only the allowed services are listed or read; a query reads 8 services and 1000 lines at most. Needs
+  `GET /services/{id}/logs` in the socket proxy.
+- `/loki/api/v1/` requires the bearer token too when `RELAY_TOKEN_FILE` is set.
+- Timestamps live in one module, with exact nanoseconds.
+
 ## 0.2.1 (unreleased)
 
 - A task error message longer than 200 characters keeps its first 70 and its last 129 characters instead of its first

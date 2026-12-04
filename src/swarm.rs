@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::metrics::Page;
+use crate::timestamp::unix_seconds;
 
 /// Tasks that failed or carry an error, newest first, written to one page.
 const MAX_ERRORS: usize = 20;
@@ -224,52 +225,6 @@ fn clean(message: &str) -> String {
     cut
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-/// Unix seconds of an RFC 3339 timestamp (`2026-12-02T21:55:01.123456789Z`, or with a numeric offset). The engine's
-/// "unset" value, `0001-01-01T00:00:00Z`, and anything malformed give `None`.
-fn unix_seconds(timestamp: &str) -> Option<f64> {
-    let (date, rest) = timestamp.split_once('T')?;
-    let mut parts = date.splitn(3, '-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-    let (clock, offset) = match rest.strip_suffix('Z') {
-        Some(clock) => (clock, 0),
-        None => {
-            let (clock, zone) = rest.split_at(rest.rfind(['+', '-'])?);
-            let sign = if zone.starts_with('-') { -1 } else { 1 };
-            let (hours, minutes) = zone[1..].split_once(':')?;
-            (
-                clock,
-                sign * (hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60),
-            )
-        }
-    };
-    let (whole, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
-    if fraction.is_empty() || !fraction.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let mut clock = whole.splitn(3, ':');
-    let hour: i64 = clock.next()?.parse().ok()?;
-    let minute: i64 = clock.next()?.parse().ok()?;
-    let second: i64 = clock.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
-    let value = seconds as f64 + format!("0.{fraction}").parse::<f64>().ok()?;
-    (value > 0.0).then_some(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,29 +395,5 @@ mod tests {
         assert_eq!(cut.chars().count(), MAX_ERROR_CHARS);
         assert!(cut.starts_with("failed to extract layer a"), "{cut}");
         assert!(cut.ends_with("write /var/lib/x: no space left on device"), "{cut}");
-    }
-
-    #[test]
-    fn timestamps() {
-        assert_eq!(unix_seconds("1970-01-01T00:00:01Z"), Some(1.0));
-        assert_eq!(unix_seconds("2026-12-02T21:55:01Z"), Some(1_796_248_501.0));
-        assert_eq!(unix_seconds("2026-12-02T21:55:01.5Z"), Some(1_796_248_501.5));
-        assert_eq!(unix_seconds("2026-12-02T22:55:01+01:00"), Some(1_796_248_501.0));
-        assert_eq!(unix_seconds("2026-12-02T16:55:01-05:00"), Some(1_796_248_501.0));
-        assert_eq!(unix_seconds("2024-02-29T12:00:00Z"), Some(1_709_208_000.0));
-        let nanos = unix_seconds("2024-02-29T12:00:00.123456789Z").expect("nanoseconds");
-        assert!((nanos - 1_709_208_000.123_456_8).abs() < 1e-3, "{nanos}");
-        // Unset, malformed or impossible.
-        for bad in [
-            "0001-01-01T00:00:00Z",
-            "",
-            "yesterday",
-            "2026-13-02T00:00:00Z",
-            "2026-12-02T25:00:00Z",
-            "2026-12-02T21:55:01.Z",
-            "2026-12-02T21:55:01.5x",
-        ] {
-            assert_eq!(unix_seconds(bad), None, "{bad}");
-        }
     }
 }

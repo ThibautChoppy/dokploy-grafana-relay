@@ -15,6 +15,10 @@ for Prometheus or VictoriaMetrics and Grafana, **without giving anything write a
 - **Swarm tasks, opt-in.** On a manager node, `RELAY_SWARM=1` adds the swarm's nodes, services and tasks, with the
   engine's own error message for a task that fails or cannot be placed. A manager reports for every node, so a failure
   on a worker is visible from one relay. Service and task definitions (environment variables included) are never read.
+- **Service logs on demand, opt-in.** On a manager, `RELAY_LOGS=<service names>` answers the read side of
+  [Loki's HTTP API](https://grafana.com/docs/loki/latest/reference/loki-http-api/), so a Grafana `loki` data source
+  shows the logs of the named Swarm services, on every node, as the engine holds them. Nothing is stored and nothing
+  else is installed.
 - **Small.** One static binary of about 0.5 MB on an empty image, about 1 MB of memory. Runs on a Raspberry Pi.
 
 ## Why not cAdvisor?
@@ -52,6 +56,30 @@ On a multi-node Swarm, run one relay per node: each one sees only its own node's
 To enable them, set two variables in the Compose environment: `RELAY_SWARM=1` for the relay, and
 `RELAY_SWARM_ROUTES=|nodes|services|tasks` so that the socket proxy lets those three `GET` requests through.
 
+## Service logs on demand
+
+For a Swarm stack that is hard to follow from `docker service logs` on the right node, `RELAY_LOGS` makes the relay a
+read-only Loki: Grafana asks, the relay asks the manager's engine (`GET /services/{id}/logs`, which gathers the tasks
+of every node), and nothing is kept. Logs are lost with the service, and nothing older than the engine still holds can
+be asked for; for history, run Loki or VictoriaLogs instead.
+
+1. Allow the one more request in the socket proxy: add `|services/[a-zA-Z0-9_.-]+/logs` to `RELAY_SWARM_ROUTES`
+   (the relay lists the services with `/services`, already allowed there; without `RELAY_SWARM`, add `|services` too).
+2. Set `RELAY_LOGS` to the service names that may be read: exact names or prefixes ending in `*`, separated by
+   commas (`RELAY_LOGS=mystack_*,other_service`). Nothing else is listed or read. `*` allows every service.
+3. **Run this as its own instance, on a network that only Grafana shares.** Logs are more sensitive than metrics:
+   whoever reaches the port reads them, and `RELAY_TOKEN_FILE` (also required on `/loki/api/v1/`) is the other lock.
+4. In Grafana, add a **Loki** data source whose URL is the relay's (`http://relay:9338`).
+
+Supported: labels `service` and `stream` (`stdout` or `stderr`), `{service="a"}`, `{service=~"a|b"}`, `{service=~".+"}`,
+`!=`, `!~` on those labels, and the line filters `|= "text"` and `!= "text"`. Anything else is refused with a message
+that says what is not supported: regular expressions beyond alternatives of exact names, parsers (`| json`), label
+filters. A metric query (the volume histogram of Explore) answers with no data. A query reads at most 8 services and
+returns at most 1000 lines; with a line filter or `direction=forward`, it looks at the last 5000 lines of each service.
+
+The routes: `GET /loki/api/v1/labels`, `…/label/{name}/values`, `…/series`, `…/index/stats`, `…/query_range` and
+`…/query`.
+
 ## Configuration
 
 The relay reads its environment:
@@ -64,9 +92,10 @@ The relay reads its environment:
 | `RELAY_CONCURRENCY` | `4` | Container statistics read at the same time |
 | `RELAY_DEADLINE_SECONDS` | `10` | A page is answered within this delay, with what was read by then; keep it under the scrape timeout |
 | `RELAY_SWARM` | off | `1` also reads `/nodes`, `/services` and `/tasks` when the engine is a manager; the socket proxy must allow them |
+| `RELAY_LOGS` | off | Comma-separated Swarm service names (or prefixes ending in `*`) whose logs are served at `/loki/api/v1/`, on a manager; the socket proxy must allow `GET /services/{id}/logs` |
 | `RELAY_CACHE_SECONDS` | `5` | A page is served again for this long, so several scrapers do not double the load |
 
-Routes: `GET /metrics`, `GET /healthz` (always 200 while the process runs). The image has no shell, so its health
+Routes: `GET /metrics`, `GET /healthz` (always 200 while the process runs), and `/loki/api/v1/…` when `RELAY_LOGS` is set. The image has no shell, so its health
 check is the binary itself: `dokploy-grafana-relay healthcheck`.
 
 ## Metrics
@@ -107,6 +136,9 @@ Both cgroup v1 and v2 hosts are supported.
 - Allowing `/nodes`, `/services` and `/tasks` lets the relay read service and task definitions, which hold environment
   variables. The relay reads names, states, counts, timestamps and error messages only (a test checks that an
   environment variable never reaches a page), but it is one more reason to keep it unprivileged and without a route out.
+- Allowing `/services/{id}/logs` lets the relay read the output of every service. It serves only the services named in
+  `RELAY_LOGS`, but a log line can hold anything the service printed: name only services whose logs may be seen by
+  whoever reaches the port, and keep that port on a network of its own.
 - The socket proxy is [wollomatic/socket-proxy](https://github.com/wollomatic/socket-proxy), pinned by digest.
 
 ## Build

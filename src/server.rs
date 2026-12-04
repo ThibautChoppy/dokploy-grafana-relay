@@ -1,5 +1,6 @@
-//! A deliberately small HTTP server: `GET /metrics`, `GET /healthz`, nothing else. Requests are read with a size and
-//! time bound, every response closes the connection, and only a bounded number of connections are served at once.
+//! A deliberately small HTTP server: `GET /metrics`, `GET /healthz`, and, when `RELAY_LOGS` names services, the read
+//! side of Loki's API under `/loki/api/v1/`. Requests are read with a size and time bound, every response closes the
+//! connection, and only a bounded number of connections are served at once.
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -10,6 +11,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 use crate::collect::Collector;
+use crate::logs::Logs;
+use crate::loki;
 
 const MAX_REQUEST: usize = 8 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -19,6 +22,7 @@ const METRICS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 pub struct Server {
     collector: Collector,
     token: Option<String>,
+    logs: Option<Logs>,
 }
 
 struct Response {
@@ -41,7 +45,17 @@ impl Response {
 
 impl Server {
     pub fn new(collector: Collector, token: Option<String>) -> Self {
-        Self { collector, token }
+        Self {
+            collector,
+            token,
+            logs: None,
+        }
+    }
+
+    /// Also answers Loki's read API for the services this reader is allowed to show.
+    pub fn with_logs(mut self, logs: Option<Logs>) -> Self {
+        self.logs = logs;
+        self
     }
 
     pub async fn run(self, listen: &str) -> Result<(), String> {
@@ -105,14 +119,27 @@ impl Server {
                 ..Response::text("405 Method Not Allowed", "method not allowed\n")
             };
         }
-        match target.split('?').next().unwrap_or_default() {
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        match path {
             "/healthz" => Response::text("200 OK", "ok\n"),
+            _ if path.starts_with("/loki/api/v1/") => {
+                let Some(logs) = &self.logs else {
+                    return Response::text("404 Not Found", "not found\n");
+                };
+                if !self.authorized(head) {
+                    return unauthorized();
+                }
+                let answer = loki::answer(logs, path, query).await;
+                Response {
+                    status: answer.status,
+                    content_type: answer.content_type,
+                    body: Arc::new(answer.body),
+                    extra: "",
+                }
+            }
             "/metrics" => {
                 if !self.authorized(head) {
-                    return Response {
-                        extra: "WWW-Authenticate: Bearer\r\n",
-                        ..Response::text("401 Unauthorized", "unauthorized\n")
-                    };
+                    return unauthorized();
                 }
                 Response {
                     status: "200 OK",
@@ -142,6 +169,13 @@ impl Server {
                 .map(|_| value[7..].trim());
             given.is_some_and(|g| same(g.as_bytes(), expected.as_bytes()))
         })
+    }
+}
+
+fn unauthorized() -> Response {
+    Response {
+        extra: "WWW-Authenticate: Bearer\r\n",
+        ..Response::text("401 Unauthorized", "unauthorized\n")
     }
 }
 
@@ -216,6 +250,29 @@ mod tests {
         let page = s.answer("GET /metrics?x=1 HTTP/1.1").await;
         assert_eq!(page.status, "200 OK");
         assert!(page.body.contains("relay_engine_up 0\n"), "{}", page.body);
+    }
+
+    #[tokio::test]
+    async fn loki_routes_exist_only_when_logs_are_enabled() {
+        let off = server(None);
+        assert_eq!(
+            off.answer("GET /loki/api/v1/labels HTTP/1.1").await.status,
+            "404 Not Found"
+        );
+        let client = Client::new(
+            Endpoint::Unix("/nonexistent/docker.sock".into()),
+            Duration::from_secs(1),
+        );
+        let on = server(Some("0123456789abcdef")).with_logs(Some(Logs::new(client, vec!["x*".into()])));
+        assert_eq!(
+            on.answer("GET /loki/api/v1/labels HTTP/1.1").await.status,
+            "401 Unauthorized"
+        );
+        let page = on
+            .answer("GET /loki/api/v1/labels?start=1 HTTP/1.1\r\nAuthorization: Bearer 0123456789abcdef")
+            .await;
+        assert_eq!((page.status, page.content_type), ("200 OK", "application/json"));
+        assert!(page.body.contains("service"), "{}", page.body);
     }
 
     #[tokio::test]

@@ -10,7 +10,10 @@
 #   DOCKER_GID              required: the docker group id on the host (`getent group docker | cut -d: -f3`)
 #   RELAY_METRICS_NETWORK   optional: network your Prometheus/VictoriaMetrics/Grafana reach, default dokploy-network
 #   RELAY_SWARM             optional, on a Swarm manager: 1 also reports nodes, services and tasks (default off)
-#   RELAY_SWARM_ROUTES      with RELAY_SWARM=1: |nodes|services|tasks, so that the proxy lets those requests through
+#   RELAY_SWARM_ROUTES      with RELAY_SWARM=1: |nodes|services|tasks, so that the proxy lets those requests through;
+#                           add |services/[a-zA-Z0-9_.-]+/logs for RELAY_LOGS
+#   RELAY_LOGS              optional, on a Swarm manager: service names (or prefixes ending in *) whose logs are served
+#                           at /loki/api/v1/ for a Grafana Loki data source. Logs are sensitive: see the README first
 #
 # Then scrape http://relay:9338/metrics from that network (see examples/).
 
@@ -48,6 +51,7 @@ services:
     environment:
       RELAY_DOCKER_HOST: tcp://socket-proxy:2375
       RELAY_SWARM: ${RELAY_SWARM:-0}
+      RELAY_LOGS: ${RELAY_LOGS:-}
     depends_on:
       socket-proxy:
         condition: service_healthy

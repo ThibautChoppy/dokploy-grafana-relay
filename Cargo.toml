@@ -1,9 +1,9 @@
 [package]
 name = "dokploy-grafana-relay"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Read-only container metrics for Dokploy hosts, in cAdvisor format, for Prometheus or VictoriaMetrics and Grafana."
+description = "Read-only container metrics and on-demand service logs for Dokploy hosts, for Prometheus or VictoriaMetrics and Grafana."
 license = "MIT"
 repository = "https://github.com/ThibautChoppy/dokploy-grafana-relay"
 readme = "README.md"
