@@ -52,10 +52,18 @@ pub enum Query {
     Logs(Selector),
     /// A metric query: answered with an empty result.
     Metric,
+    /// Grafana's data source check (« Save & test »): the instant query `vector(1)+vector(1)`, which must give 2.
+    HealthCheck,
 }
+
+/// The query Grafana's Loki data source sends to test the connection.
+pub const HEALTH_CHECK: &str = "vector(1)+vector(1)";
 
 pub fn parse(query: &str) -> Result<Query, String> {
     let query = query.trim();
+    if query.chars().filter(|c| !c.is_whitespace()).eq(HEALTH_CHECK.chars()) {
+        return Ok(Query::HealthCheck);
+    }
     match query.chars().next() {
         Some('{') => selector(query).map(Query::Logs),
         Some(c) if c.is_ascii_alphabetic() => Ok(Query::Metric),
@@ -283,6 +291,9 @@ mod tests {
             r#"rate({service="a"}[1m])"#,
         ] {
             assert_eq!(parse(q), Ok(Query::Metric), "{q}");
+        }
+        for q in ["vector(1)+vector(1)", " vector(1) + vector(1) "] {
+            assert_eq!(parse(q), Ok(Query::HealthCheck), "{q}");
         }
     }
 

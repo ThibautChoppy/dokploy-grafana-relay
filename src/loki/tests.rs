@@ -330,3 +330,38 @@ fn times_follow_loki() {
     assert_eq!(timestamp("2026-12-03T22:47:01Z"), Ok(1_796_338_021_000_000_000));
     assert!(timestamp("later").is_err());
 }
+
+/// Grafana's « Save & test » sends the instant query `vector(1)+vector(1)` and wants a single sample worth 2; an
+/// empty vector made the data source check fail although the relay answered.
+#[tokio::test]
+async fn grafana_data_source_check() {
+    let (logs, seen) = banc().await;
+    let query = format!(
+        "direction=backward&query={}&time=4000000000",
+        encoded("vector(1)+vector(1)")
+    );
+    let (status, body) = ask(&logs, "/loki/api/v1/query", &query).await;
+    assert_eq!(status, "200 OK");
+    assert_eq!(
+        body,
+        json!({"status": "success", "data": {"resultType": "vector",
+            "result": [{"metric": {}, "value": [4_000_000_000.0, "2"]}]}})
+    );
+    // Without `time`, the relay's clock; never a read of the engine.
+    let (_, body) = ask(
+        &logs,
+        "/loki/api/v1/query",
+        &format!("query={}", encoded("vector(1)+vector(1)")),
+    )
+    .await;
+    assert_eq!(body["data"]["result"][0]["value"][1], "2");
+    assert!(seen.lock().expect("seen").is_empty());
+    // Other metric queries keep their empty answer.
+    let (_, body) = ask(
+        &logs,
+        "/loki/api/v1/query",
+        &format!("query={}", encoded("count_over_time({service=\"x\"}[1m])")),
+    )
+    .await;
+    assert_eq!(body["data"]["result"], json!([]));
+}
