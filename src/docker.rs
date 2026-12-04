@@ -46,6 +46,14 @@ impl Endpoint {
     }
 }
 
+/// An answer from the engine: its status, its `Content-Type` (empty when absent) and its decoded body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Client {
     endpoint: Endpoint,
@@ -59,14 +67,19 @@ impl Client {
 
     /// `GET path` and parse the JSON body. Any non-2xx status is an error.
     pub async fn get(&self, path: &str) -> Result<Value, String> {
+        let reply = self.reply(path).await?;
+        if !(200..300).contains(&reply.status) {
+            return Err(format!("GET {path}: HTTP {}", reply.status));
+        }
+        serde_json::from_slice(&reply.body).map_err(|e| format!("GET {path}: invalid JSON: {e}"))
+    }
+
+    /// `GET path`, whatever the status and the content: the engine's answer as it is, for a stream of log frames.
+    pub async fn reply(&self, path: &str) -> Result<Reply, String> {
         let raw = tokio::time::timeout(self.timeout, self.exchange(path))
             .await
             .map_err(|_| format!("GET {path}: timed out after {:?}", self.timeout))??;
-        let (status, body) = split_response(&raw).ok_or_else(|| format!("GET {path}: malformed response"))?;
-        if !(200..300).contains(&status) {
-            return Err(format!("GET {path}: HTTP {status}"));
-        }
-        serde_json::from_slice(&body).map_err(|e| format!("GET {path}: invalid JSON: {e}"))
+        parse_response(&raw).ok_or_else(|| format!("GET {path}: malformed response"))
     }
 
     async fn exchange(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -106,20 +119,28 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, host: &str, p
     Ok(raw)
 }
 
-/// Splits a raw HTTP response into its status code and body, decoding a chunked body if the server sent one.
-fn split_response(raw: &[u8]) -> Option<(u16, Vec<u8>)> {
+/// Splits a raw HTTP response into its status, content type and body, decoding a chunked body if the server sent one.
+fn parse_response(raw: &[u8]) -> Option<Reply> {
     let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = std::str::from_utf8(&raw[..end]).ok()?;
     let mut lines = head.split("\r\n");
     let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let chunked = lines.any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.trim().eq_ignore_ascii_case("transfer-encoding") && value.trim().eq_ignore_ascii_case("chunked")
-        })
-    });
+    let (mut chunked, mut content_type) = (false, String::new());
+    for (name, value) in lines.filter_map(|line| line.split_once(':')) {
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("transfer-encoding") && value.eq_ignore_ascii_case("chunked") {
+            chunked = true;
+        } else if name.eq_ignore_ascii_case("content-type") {
+            content_type = value.to_owned();
+        }
+    }
     let body = &raw[end + 4..];
     let body = if chunked { dechunk(body)? } else { body.to_vec() };
-    Some((status, body))
+    Some(Reply {
+        status,
+        content_type,
+        body,
+    })
 }
 
 fn dechunk(mut body: &[u8]) -> Option<Vec<u8>> {
@@ -163,24 +184,33 @@ mod tests {
     #[test]
     fn plain_response() {
         let raw = b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"a\":1}";
-        assert_eq!(split_response(raw), Some((200, b"{\"a\":1}".to_vec())));
+        assert_eq!(
+            parse_response(raw),
+            Some(Reply {
+                status: 200,
+                content_type: "application/json".into(),
+                body: b"{\"a\":1}".to_vec()
+            })
+        );
     }
 
     #[test]
     fn chunked_response() {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n4\r\n\":1}\r\n0\r\n\r\n";
-        assert_eq!(split_response(raw), Some((200, b"{\"a\":1}".to_vec())));
+        let reply = parse_response(raw).expect("chunked reply");
+        assert_eq!((reply.status, reply.body.as_slice()), (200, &b"{\"a\":1}"[..]));
     }
 
     #[test]
     fn refused_and_malformed() {
+        let refused = parse_response(b"HTTP/1.0 403 Forbidden\r\n\r\n").expect("refused reply");
         assert_eq!(
-            split_response(b"HTTP/1.0 403 Forbidden\r\n\r\n"),
-            Some((403, Vec::new()))
+            (refused.status, refused.content_type.as_str(), refused.body.len()),
+            (403, "", 0)
         );
-        assert_eq!(split_response(b"garbage"), None);
+        assert_eq!(parse_response(b"garbage"), None);
         assert_eq!(
-            split_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"),
+            parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"),
             None
         );
     }

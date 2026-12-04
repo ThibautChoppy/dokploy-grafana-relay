@@ -12,14 +12,21 @@
 //! - `RELAY_CONCURRENCY` (default 4), `RELAY_DEADLINE_SECONDS` (default 10), `RELAY_CACHE_SECONDS` (default 5).
 //! - `RELAY_SWARM`: `1` also reads the swarm's nodes, services and tasks (`/nodes`, `/services`, `/tasks`) when the
 //!   engine is a manager; the socket proxy must then allow those three requests. Default: off.
+//! - `RELAY_LOGS`: comma-separated names of the Swarm services whose logs may be read, each an exact name or a prefix
+//!   ending in `*`. It turns on the read side of Loki's API under `/loki/api/v1/` (on a manager; the socket proxy
+//!   must allow `GET /services/{id}/logs`). Nothing is stored. Default: off.
 //!
 //! `dokploy-grafana-relay healthcheck` probes `/healthz` on the local listener, for images without a shell.
 
 mod collect;
 mod docker;
+mod logql;
+mod logs;
+mod loki;
 mod metrics;
 mod server;
 mod swarm;
+mod timestamp;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -63,6 +70,31 @@ fn token() -> Result<Option<String>, String> {
     Ok(Some(token))
 }
 
+/// `RELAY_LOGS`: the names of the services whose logs may be read, or `None` when it is unset.
+fn logs_allowlist() -> Result<Option<Vec<String>>, String> {
+    let Some(list) = env("RELAY_LOGS") else {
+        return Ok(None);
+    };
+    let rules: Vec<String> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+    for rule in &rules {
+        if !rule.strip_suffix('*').unwrap_or(rule).chars().all(plain) {
+            return Err(format!(
+                "RELAY_LOGS: {rule:?} is not a service name (letters, digits, _ . -, with a trailing * for a prefix)"
+            ));
+        }
+    }
+    if rules.is_empty() {
+        return Err("RELAY_LOGS: no service name (use * to allow every service)".into());
+    }
+    Ok(Some(rules))
+}
+
 fn configure() -> Result<(server::Server, String), String> {
     let address = env("RELAY_DOCKER_HOST")
         .or_else(|| env("DOCKER_HOST"))
@@ -70,6 +102,7 @@ fn configure() -> Result<(server::Server, String), String> {
     let endpoint = docker::Endpoint::parse(&address)?;
     let deadline = Duration::from_secs(env_number("RELAY_DEADLINE_SECONDS", 10)?.max(1));
     let client = docker::Client::new(endpoint, deadline);
+    let logs = logs_allowlist()?.map(|allow| logs::Logs::new(client.clone(), allow));
     let collector = collect::Collector::new(
         client,
         env_number("RELAY_CONCURRENCY", 4)? as usize,
@@ -79,7 +112,7 @@ fn configure() -> Result<(server::Server, String), String> {
     .with_swarm(flag("RELAY_SWARM")?);
     let listen = env("RELAY_LISTEN").unwrap_or_else(|| DEFAULT_LISTEN.into());
     Ok((
-        server::Server::new(collector, token()?),
+        server::Server::new(collector, token()?).with_logs(logs),
         format!("{listen} (engine: {address})"),
     ))
 }
