@@ -111,6 +111,7 @@ check is the binary itself: `dokploy-grafana-relay healthcheck`.
 | `container_fs_{reads,writes}_bytes_total` | counter | Block device I/O |
 | `container_threads`, `container_threads_max` | gauge | Tasks and their limit (0 when unlimited) |
 | `container_last_seen` | gauge | Unix time the container was last seen running |
+| `container_start_time_seconds` | gauge | Unix time the container was created (engine `Created`); a restart in place keeps it |
 | `machine_cpu_cores`, `machine_memory_bytes` | gauge | The host, as Docker sees it |
 | `relay_engine_up` | gauge | 1 when Docker answered at this scrape |
 | `relay_containers_unread` | gauge | Running containers not read in time; expected 0 |

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- `container_start_time_seconds` (cAdvisor's name): the Unix time the container was created, from the engine's
+  `Created` in the container list, so a dashboard can say since when the running version is up. No extra call to
+  the engine. A restart in place keeps the creation time; a deploy recreates the container.
+
 ## 0.3.1 (unreleased)
 
 - Grafana's data source check (« Save & test ») passes: the instant query `vector(1)+vector(1)` it sends now gets one

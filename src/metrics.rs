@@ -80,6 +80,11 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "Last time the container was seen running, in Unix seconds.",
     ),
     (
+        "container_start_time_seconds",
+        "gauge",
+        "Unix time the container was created (the engine's Created); a restart in place keeps it.",
+    ),
+    (
         "container_cpu_usage_seconds_total",
         "counter",
         "Cumulative CPU time consumed by the container, in seconds.",
@@ -236,6 +241,9 @@ pub struct Container {
     /// False when the container has no network of its own (`none`, `host`, or `container:<other>`): its counters
     /// would be nothing or somebody else's.
     pub own_network: bool,
+    /// Creation time from the engine's list, in Unix seconds; a deploy recreates the container, so it dates the
+    /// running version.
+    pub created: Option<u64>,
 }
 
 impl Container {
@@ -273,6 +281,7 @@ pub fn running(list: &Value) -> Vec<Container> {
                 swarm_service: label("com.docker.swarm.service.name"),
                 swarm_stack: label("com.docker.stack.namespace"),
                 own_network: !(mode == "none" || mode == "host" || mode.starts_with("container:")),
+                created: c["Created"].as_u64().filter(|t| *t > 0),
                 id,
             })
         })
@@ -318,6 +327,7 @@ pub fn add_container(page: &mut Page, c: &Container, stats: &Value, machine_memo
     let labels = c.labels();
     let l = &labels[..];
     page.add("container_last_seen", l, now.floor());
+    page.add_some("container_start_time_seconds", l, c.created.map(|t| t as f64));
 
     let cpu = &stats["cpu_stats"]["cpu_usage"];
     page.add_some("container_cpu_usage_seconds_total", l, seconds(&cpu["total_usage"]));
@@ -432,6 +442,7 @@ mod tests {
     fn container_list() {
         let list = json!([
             {"Id": "a1", "Names": ["/shop-web-1"], "Image": "nginx:1.27@sha256:0123", "State": "running",
+             "Created": 1764190000,
              "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web"},
              "HostConfig": {"NetworkMode": "shop_default"}},
             {"Id": "b2", "Names": ["/api.1.xyz"], "Image": "api:2", "State": "running",
@@ -444,6 +455,8 @@ mod tests {
         assert_eq!(found[0].image, "nginx:1.27");
         assert_eq!(found[0].compose_project, "shop");
         assert!(found[0].own_network);
+        assert_eq!(found[0].created, Some(1_764_190_000));
+        assert_eq!(found[1].created, None);
         assert_eq!(found[1].name, "api.1.xyz");
         assert_eq!(found[1].swarm_stack, "prod");
         assert!(!found[1].own_network);
@@ -464,11 +477,22 @@ mod tests {
             "networks": {"eth0": {"rx_bytes": 111, "tx_bytes": 222, "rx_errors": 0, "tx_errors": 1}}
         });
         let mut page = Page::default();
-        assert!(add_container(&mut page, &web(), &stats, Some(1 << 30), 1_764_194_400.7));
+        let started = Container {
+            created: Some(1_764_190_000),
+            ..web()
+        };
+        assert!(add_container(
+            &mut page,
+            &started,
+            &stats,
+            Some(1 << 30),
+            1_764_194_400.7
+        ));
         let got = lines(page);
         let e = r#"{id="abc",name="shop-web-1",image="nginx:1.27",compose_project="shop",compose_service="web""#;
         for want in [
             format!("container_last_seen{e}}} 1764194400"),
+            format!("container_start_time_seconds{e}}} 1764190000"),
             format!("container_cpu_usage_seconds_total{e}}} 2.5"),
             format!("container_cpu_user_seconds_total{e}}} 1.5"),
             format!("container_cpu_system_seconds_total{e}}} 1"),
