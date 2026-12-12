@@ -10,6 +10,9 @@ for Prometheus or VictoriaMetrics and Grafana, **without giving anything write a
   containers run as non-root, read-only, with every capability dropped.
 - **cAdvisor names.** `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`,
   `container_network_receive_bytes_total`… with cAdvisor's units, so existing dashboards and alerts keep working.
+- **Compose facts.** The container list is read with `all=1`, once: each container's Compose dependencies and the
+  exit code of stopped ones, so a reader can draw the links a Compose file declares and tell a finished one-shot
+  task from a fallen service. Statistics are still read for running containers only.
 - **Labelled for Dokploy.** Every series carries `compose_project` and `compose_service` (a Dokploy Compose
   service's app name), or `swarm_service` and `swarm_stack` (a Dokploy Application), plus `name`, `image` and `id`.
 - **Swarm tasks, opt-in.** On a manager node, `RELAY_SWARM=1` adds the swarm's nodes, services and tasks, with the
@@ -112,6 +115,8 @@ check is the binary itself: `dokploy-grafana-relay healthcheck`.
 | `container_threads`, `container_threads_max` | gauge | Tasks and their limit (0 when unlimited) |
 | `container_last_seen` | gauge | Unix time the container was last seen running |
 | `container_start_time_seconds` | gauge | Unix time the container was created (engine `Created`); a restart in place keeps it |
+| `container_compose_depends_on` | gauge | 1 per Compose dependency of a container, running or stopped: `depends_on` (the service waited for) and `condition` |
+| `container_exit_code` | gauge | Exit code of a stopped container (0 after a one-shot task that finished well) |
 | `machine_cpu_cores`, `machine_memory_bytes` | gauge | The host, as Docker sees it |
 | `relay_engine_up` | gauge | 1 when Docker answered at this scrape |
 | `relay_containers_unread` | gauge | Running containers not read in time; expected 0 |

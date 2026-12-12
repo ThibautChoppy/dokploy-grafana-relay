@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- `container_compose_depends_on{name, compose_project, compose_service, depends_on, condition}`: one series per
+  dependency in the `com.docker.compose.depends_on` label Compose puts on every container, running or stopped.
+- `container_exit_code{name, image, compose_project, compose_service}`: the exit code of a stopped container, read
+  from the engine's status line. A one-shot task (rights, migration) that finished well shows 0.
+- The container list is asked with `all=1` (same single call) so stopped containers are seen; statistics are still
+  read for running containers only, and `container_last_seen` keeps its meaning.
+
 ## 0.4.0 (unreleased)
 
 - `container_start_time_seconds` (cAdvisor's name): the Unix time the container was created, from the engine's
