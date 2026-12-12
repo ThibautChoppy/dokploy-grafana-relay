@@ -78,7 +78,7 @@ impl Collector {
             Err(_) => None,
         };
 
-        let list = match tokio::time::timeout_at(until, self.client.get("/containers/json")).await {
+        let list = match tokio::time::timeout_at(until, self.client.get("/containers/json?all=1")).await {
             Ok(Ok(list)) => list,
             Ok(Err(e)) => return engine_down(page, started, &e),
             Err(_) => return engine_down(page, started, "container list: deadline reached"),
@@ -87,6 +87,7 @@ impl Collector {
         if manager {
             self.add_swarm(&mut page, until).await;
         }
+        metrics::add_compose(&mut page, &list);
         let containers = metrics::running(&list);
 
         let gate = Arc::new(Semaphore::new(self.concurrency));

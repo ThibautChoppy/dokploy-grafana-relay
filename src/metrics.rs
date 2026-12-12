@@ -85,6 +85,16 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "Unix time the container was created (the engine's Created); a restart in place keeps it.",
     ),
     (
+        "container_compose_depends_on",
+        "gauge",
+        "1 per Compose dependency of a container, running or stopped (label com.docker.compose.depends_on): depends_on is the service waited for, condition how.",
+    ),
+    (
+        "container_exit_code",
+        "gauge",
+        "Exit code of a stopped container from the engine's list; 0 after a one-shot task (init, migration) that finished well.",
+    ),
+    (
         "container_cpu_usage_seconds_total",
         "counter",
         "Cumulative CPU time consumed by the container, in seconds.",
@@ -288,6 +298,65 @@ pub fn running(list: &Value) -> Vec<Container> {
         .collect()
 }
 
+/// Compose facts of every listed container, running or stopped (one list, no extra call): each dependency it waits
+/// for, and the exit code of a stopped one. A reader tells a one-shot task that finished (exit 0, waited for with
+/// `service_completed_successfully`) from a service that fell, and draws the links a Compose file declares.
+pub fn add_compose(page: &mut Page, list: &Value) {
+    let Some(items) = list.as_array() else {
+        return;
+    };
+    for c in items {
+        let label = |key: &str| c["Labels"][key].as_str().unwrap_or_default();
+        let name = c["Names"][0].as_str().unwrap_or_default().trim_start_matches('/');
+        if name.is_empty() {
+            continue;
+        }
+        let (project, service) = (label("com.docker.compose.project"), label("com.docker.compose.service"));
+        // « db:service_healthy:false,droits:service_completed_successfully:true »
+        for dependency in label("com.docker.compose.depends_on")
+            .split(',')
+            .filter(|d| !d.is_empty())
+        {
+            let mut parts = dependency.split(':');
+            let target = parts.next().unwrap_or_default();
+            let condition = parts.next().unwrap_or_default();
+            page.add(
+                "container_compose_depends_on",
+                &[
+                    ("name", name),
+                    ("compose_project", project),
+                    ("compose_service", service),
+                    ("depends_on", target),
+                    ("condition", condition),
+                ],
+                1.0,
+            );
+        }
+        let code = (c["State"].as_str() == Some("exited"))
+            .then(|| exit_code(c["Status"].as_str().unwrap_or_default()))
+            .flatten();
+        if let Some(code) = code {
+            let image = readable_image(c["Image"].as_str().unwrap_or_default());
+            page.add(
+                "container_exit_code",
+                &[
+                    ("name", name),
+                    ("image", image),
+                    ("compose_project", project),
+                    ("compose_service", service),
+                ],
+                f64::from(code),
+            );
+        }
+    }
+}
+
+/// The code in the engine's status line, « Exited (0) 2 hours ago » → 0.
+fn exit_code(status: &str) -> Option<i32> {
+    let rest = status.strip_prefix("Exited (")?;
+    rest.split_once(')')?.0.trim().parse().ok()
+}
+
 /// The image without its digest (`postgres:17@sha256:…` → `postgres:17`), so the label stays readable and stable.
 fn readable_image(image: &str) -> &str {
     image.split_once('@').map_or(image, |(name, _)| name)
@@ -436,6 +505,36 @@ mod tests {
             assert_eq!(name.ends_with("_total"), *kind == "counter", "{name}");
             assert!(!help.contains('\n'));
         }
+    }
+
+    #[test]
+    fn compose_dependencies_and_finished_tasks() {
+        let list = json!([
+            {"Id": "a1", "Names": ["/lockheed-synapse"], "Image": "synapse:1.142@sha256:01", "State": "running",
+             "Status": "Up 3 hours", "Labels": {"com.docker.compose.project": "matrix",
+                "com.docker.compose.service": "synapse",
+                "com.docker.compose.depends_on": "postgres:service_healthy:false,droits:service_completed_successfully:true"}},
+            {"Id": "b2", "Names": ["/lockheed-matrix-droits"], "Image": "alpine:3", "State": "exited",
+             "Status": "Exited (0) 3 hours ago", "Labels": {"com.docker.compose.project": "matrix",
+                "com.docker.compose.service": "droits"}},
+            {"Id": "c3", "Names": ["/tombe"], "Image": "x", "State": "exited", "Status": "Exited (137) 1 minute ago",
+             "Labels": {}},
+            {"Id": "d4", "Names": ["/neuf"], "Image": "x", "State": "created", "Status": "Created", "Labels": {}}
+        ]);
+        let mut page = Page::default();
+        add_compose(&mut page, &list);
+        let got = lines(page);
+        for want in [
+            r#"container_compose_depends_on{name="lockheed-synapse",compose_project="matrix",compose_service="synapse",depends_on="postgres",condition="service_healthy"} 1"#,
+            r#"container_compose_depends_on{name="lockheed-synapse",compose_project="matrix",compose_service="synapse",depends_on="droits",condition="service_completed_successfully"} 1"#,
+            r#"container_exit_code{name="lockheed-matrix-droits",image="alpine:3",compose_project="matrix",compose_service="droits"} 0"#,
+            r#"container_exit_code{name="tombe",image="x"} 137"#,
+        ] {
+            assert!(got.iter().any(|l| l == want), "missing {want}\n{got:#?}");
+        }
+        assert!(!got.iter().any(|l| l.contains("neuf")));
+        assert_eq!(exit_code("Exited (2) 5 seconds ago"), Some(2));
+        assert_eq!(exit_code("Up 2 hours"), None);
     }
 
     #[test]
